@@ -1,212 +1,228 @@
 'use client'
 
-import { useState, useMemo } from 'react'
-import VulnStatusPanel from './VulnStatusPanel'
+import { useState, useMemo, useCallback } from 'react'
+import { createClient } from '@supabase/supabase-js'
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+)
+
+interface VulnStatus {
+  id: number
+  vuln_id: number
+  status: string
+  assigned_to: string | null
+  notes: string | null
+  updated_at: string | null
+}
 
 interface Vuln {
   id: number
   title: string
-  source: string
+  description: string | null
   severity: string
   cvss_score: number | null
-  cve_ids: string[] | null   // ← fix: puede ser null desde Supabase
+  source: string | null
   published_at: string | null
-  link: string | null
-  description: string | null
+  cve_ids: string[] | null
+  vuln_status: VulnStatus[]
 }
 
-const SOURCE_COLORS: Record<string, string> = {
-  Ubuntu:     '#E95420',
-  RedHat:     '#CC0000',
-  'NVD/NIST': '#1976D2',
-  Microsoft:  '#00BCF2',
-  Fortinet:   '#EE3124',
-  AWS:        '#FF9900',
-  ESET:       '#1DACD6',
-  'CERT-EU':  '#003399',
-  ZDI:        '#FF6600',
-  CVEFeed:    '#6B46C1',
+interface Server {
+  id: string
+  hostname: string
+  ip: string | null
+  os_name: string | null
+  os_version: string | null
+  software: { name: string; version: string }[] | null
+  last_seen: string | null
 }
 
-const SEVERITY_ORDER: Record<string, number> = {
-  Critical: 0, High: 1, Medium: 2, Low: 3, Info: 4,
+const SEVERITY_COLOR: Record<string, string> = {
+  Critical: '#ef4444',
+  High: '#f97316',
+  Medium: '#eab308',
+  Low: '#22c55e',
+  Info: '#6b7280',
 }
 
-const STATUS_LABEL: Record<string, { label: string; color: string; bg: string }> = {
-  pendiente:  { label: 'Pendiente',  color: '#6b7280', bg: '#f3f4f6' },
-  revisada:   { label: 'Revisada',   color: '#1d4ed8', bg: '#eff6ff' },
-  mitigada:   { label: 'Mitigada',   color: '#15803d', bg: '#f0fdf4' },
-  no_aplica:  { label: 'No aplica',  color: '#92400e', bg: '#fffbeb' },
+const STATUS_OPTIONS = ['open', 'in_progress', 'resolved', 'accepted_risk', 'false_positive']
+const STATUS_LABEL: Record<string, string> = {
+  open: 'Abierta',
+  in_progress: 'En proceso',
+  resolved: 'Resuelta',
+  accepted_risk: 'Riesgo aceptado',
+  false_positive: 'Falso positivo',
+}
+
+function timeAgo(iso: string | null): string {
+  if (!iso) return '-'
+  const diff = Date.now() - new Date(iso).getTime()
+  const mins = Math.floor(diff / 60000)
+  if (mins < 60) return `hace ${mins}m`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `hace ${hrs}h`
+  return `hace ${Math.floor(hrs / 24)}d`
+}
+
+// Cruce: busca servidores que posiblemente tengan la vuln
+function getAffectedServers(vuln: Vuln, servers: Server[]): Server[] {
+  const haystack = `${vuln.title} ${vuln.description ?? ''}`.toLowerCase()
+
+  return servers.filter(server => {
+    const keywords: string[] = []
+    if (server.os_name) keywords.push(server.os_name.toLowerCase())
+    if (server.os_version) keywords.push(server.os_version.toLowerCase())
+    ;(server.software ?? []).forEach(s => {
+      keywords.push(s.name.toLowerCase())
+    })
+    return keywords.some(kw => kw.length > 3 && haystack.includes(kw))
+  })
 }
 
 function SeverityBadge({ severity }: { severity: string }) {
-  return <span className={`badge badge-${severity.toLowerCase()}`}>{severity}</span>
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const s = STATUS_LABEL[status] ?? STATUS_LABEL.pendiente
   return (
-    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
-          style={{ color: s.color, background: s.bg }}>
-      {s.label}
+    <span
+      className="text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap"
+      style={{
+        color: SEVERITY_COLOR[severity] ?? '#6b7280',
+        background: (SEVERITY_COLOR[severity] ?? '#6b7280') + '18',
+      }}
+    >
+      {severity}
     </span>
   )
 }
 
-function formatDate(iso: string | null) {
-  if (!iso) return '-'
-  return new Date(iso).toLocaleDateString('es-AR', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    timeZone: 'America/Argentina/Buenos_Aires',
-  })
-}
+export default function VulnTable({
+  vulnerabilities,
+  servers = [],
+}: {
+  vulnerabilities: Vuln[]
+  servers?: Server[]
+}) {
+  const [selected, setSelected] = useState<Vuln | null>(null)
+  const [search, setSearch] = useState('')
+  const [severityFilter, setSeverityFilter] = useState<string>('all')
+  const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [savingStatus, setSavingStatus] = useState(false)
+  const [localStatuses, setLocalStatuses] = useState<Record<number, string>>({})
+  const [localNotes, setLocalNotes] = useState<Record<number, string>>({})
+  const [localAssigned, setLocalAssigned] = useState<Record<number, string>>({})
 
-function cvssColor(score: number) {
-  if (score >= 9) return 'text-red-600 font-bold'
-  if (score >= 7) return 'text-orange-600 font-bold'
-  return 'text-yellow-600 font-semibold'
-}
-
-function exportCSV(vulns: Vuln[]) {
-  const header = ['Severidad', 'CVSS', 'Titulo', 'CVEs', 'Fuente', 'Fecha', 'Link']
-  const rows = vulns.map(v => [
-    v.severity,
-    v.cvss_score?.toFixed(1) ?? '',
-    `"${v.title.replace(/"/g, '""')}"`,
-    (v.cve_ids ?? []).join(' | '),
-    v.source,
-    formatDate(v.published_at),
-    v.link ?? '',
-  ])
-  const csv = [header, ...rows].map(r => r.join(',')).join('\n')
-  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `threat-intel-${new Date().toISOString().slice(0, 10)}.csv`
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
-export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[] }) {
-  const [selected, setSelected]             = useState<Vuln | null>(null)
-  const [filterSeverity, setFilterSeverity] = useState('')
-  const [filterSource, setFilterSource]     = useState('')
-  const [filterDays, setFilterDays]         = useState('')
-  const [filterStatus, setFilterStatus]     = useState('')
-  const [search, setSearch]                 = useState('')
-  const [sortField, setSortField]           = useState<'severity' | 'cvss' | 'date'>('date')
-  const [sortAsc, setSortAsc]               = useState(false)
-  const [statusCache, setStatusCache]       = useState<Record<number, string>>({})
-
-  const sources = useMemo(
-    () => Array.from(new Set(vulnerabilities.map(v => v.source))).sort(),
-    [vulnerabilities]
+  const getStatus = useCallback(
+    (vuln: Vuln) => {
+      return localStatuses[vuln.id] ?? vuln.vuln_status?.[0]?.status ?? 'open'
+    },
+    [localStatuses]
   )
 
   const filtered = useMemo(() => {
-    const cutoff = filterDays
-      ? new Date(Date.now() - Number(filterDays) * 86400_000)
-      : null
+    return vulnerabilities.filter(v => {
+      const matchSearch =
+        !search ||
+        v.title.toLowerCase().includes(search.toLowerCase()) ||
+        (v.cve_ids ?? []).some(c => c.toLowerCase().includes(search.toLowerCase())) ||
+        v.source?.toLowerCase().includes(search.toLowerCase())
 
-    return vulnerabilities
-      .filter(v => {
-        if (filterSeverity && v.severity !== filterSeverity) return false
-        if (filterSource && v.source !== filterSource) return false
-        if (cutoff && v.published_at && new Date(v.published_at) < cutoff) return false
-        if (filterStatus) {
-          const st = statusCache[v.id] ?? 'pendiente'
-          if (st !== filterStatus) return false
-        }
-        if (search) {
-          const q = search.toLowerCase()
-          if (
-            !v.title.toLowerCase().includes(q) &&
-            !v.description?.toLowerCase().includes(q) &&
-            !(v.cve_ids ?? []).some(c => c.toLowerCase().includes(q))
-          ) return false
-        }
-        return true
-      })
-      .sort((a, b) => {
-        let cmp = 0
-        if (sortField === 'severity') {
-          cmp = (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9)
-        } else if (sortField === 'cvss') {
-          cmp = (b.cvss_score ?? 0) - (a.cvss_score ?? 0)
+      const matchSeverity = severityFilter === 'all' || v.severity === severityFilter
+      const matchStatus = statusFilter === 'all' || getStatus(v) === statusFilter
+
+      return matchSearch && matchSeverity && matchStatus
+    })
+  }, [vulnerabilities, search, severityFilter, statusFilter, getStatus])
+
+  const exportCSV = useCallback(() => {
+    const headers = ['ID', 'Título', 'Severidad', 'CVSS', 'CVEs', 'Estado', 'Fuente', 'Fecha']
+    const rows = filtered.map(v => [
+      v.id,
+      `"${v.title.replace(/"/g, '""')}"`,
+      v.severity,
+      v.cvss_score ?? '',
+      (v.cve_ids ?? []).join('; '),
+      getStatus(v),
+      v.source ?? '',
+      v.published_at ? new Date(v.published_at).toLocaleDateString('es-AR') : '',
+    ])
+    const csv = [headers, ...rows].map(r => r.join(',')).join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `vulnerabilidades-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }, [filtered, getStatus])
+
+  const saveStatus = useCallback(
+    async (vuln: Vuln) => {
+      setSavingStatus(true)
+      try {
+        const status = localStatuses[vuln.id] ?? vuln.vuln_status?.[0]?.status ?? 'open'
+        const notes = localNotes[vuln.id] ?? vuln.vuln_status?.[0]?.notes ?? ''
+        const assigned = localAssigned[vuln.id] ?? vuln.vuln_status?.[0]?.assigned_to ?? ''
+
+        const existing = vuln.vuln_status?.[0]
+        if (existing?.id) {
+          await supabase
+            .from('vuln_status')
+            .update({ status, notes, assigned_to: assigned || null, updated_at: new Date().toISOString() })
+            .eq('id', existing.id)
         } else {
-          cmp = new Date(b.published_at ?? 0).getTime() - new Date(a.published_at ?? 0).getTime()
+          await supabase.from('vuln_status').insert({
+            vuln_id: vuln.id,
+            status,
+            notes,
+            assigned_to: assigned || null,
+          })
         }
-        return sortAsc ? -cmp : cmp
-      })
-  }, [vulnerabilities, filterSeverity, filterSource, filterDays, filterStatus, search, sortField, sortAsc, statusCache])
+      } finally {
+        setSavingStatus(false)
+      }
+    },
+    [localStatuses, localNotes, localAssigned]
+  )
 
-  function toggleSort(field: typeof sortField) {
-    if (sortField === field) setSortAsc(a => !a)
-    else { setSortField(field); setSortAsc(false) }
-  }
-
-  function SortIcon({ field }: { field: typeof sortField }) {
-    if (sortField !== field) return <span className="text-ink/20 ml-1">↕</span>
-    return <span className="ml-1">{sortAsc ? '↑' : '↓'}</span>
-  }
-
-  function handleStatusChange(vulnId: number, newStatus: string) {
-    setStatusCache(prev => ({ ...prev, [vulnId]: newStatus }))
-  }
+  const affectedServers = useMemo(
+    () => (selected ? getAffectedServers(selected, servers) : []),
+    [selected, servers]
+  )
 
   return (
     <>
-      {/* Filtros */}
-      <div className="flex gap-2 mb-4 flex-wrap items-center">
+      {/* Controles */}
+      <div className="flex flex-wrap gap-3 items-center mb-4">
         <input
           type="text"
-          placeholder="Buscar por titulo, CVE o descripcion..."
+          placeholder="Buscar vuln, CVE, fuente..."
           value={search}
           onChange={e => setSearch(e.target.value)}
           className="input flex-1 min-w-[200px]"
         />
-        <select value={filterSeverity} onChange={e => setFilterSeverity(e.target.value)} className="input w-auto">
-          <option value="">Todas las severidades</option>
-          {['Critical', 'High', 'Medium', 'Low', 'Info'].map(s =>
-            <option key={s} value={s}>{s}</option>
-          )}
-        </select>
-        <select value={filterSource} onChange={e => setFilterSource(e.target.value)} className="input w-auto">
-          <option value="">Todas las fuentes</option>
-          {sources.map(s => <option key={s} value={s}>{s}</option>)}
-        </select>
-        <select value={filterDays} onChange={e => setFilterDays(e.target.value)} className="input w-auto">
-          <option value="">Cualquier fecha</option>
-          <option value="1">Ultimo dia</option>
-          <option value="7">Ultima semana</option>
-          <option value="30">Ultimo mes</option>
-        </select>
-        <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="input w-auto">
-          <option value="">Todos los estados</option>
-          <option value="pendiente">Pendiente</option>
-          <option value="revisada">Revisada</option>
-          <option value="mitigada">Mitigada</option>
-          <option value="no_aplica">No aplica</option>
-        </select>
-        <button
-          onClick={() => exportCSV(filtered)}
-          className="btn btn-ghost flex items-center gap-1.5 whitespace-nowrap"
+        <select
+          value={severityFilter}
+          onChange={e => setSeverityFilter(e.target.value)}
+          className="input w-auto"
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-              d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-          </svg>
-          Exportar CSV
+          <option value="all">Todas las severidades</option>
+          {['Critical', 'High', 'Medium', 'Low', 'Info'].map(s => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+        <select
+          value={statusFilter}
+          onChange={e => setStatusFilter(e.target.value)}
+          className="input w-auto"
+        >
+          <option value="all">Todos los estados</option>
+          {STATUS_OPTIONS.map(s => (
+            <option key={s} value={s}>{STATUS_LABEL[s]}</option>
+          ))}
+        </select>
+        <button onClick={exportCSV} className="btn btn-ghost text-sm">
+          ↓ CSV
         </button>
-        {(filterSeverity || filterSource || filterDays || filterStatus || search) && (
-          <button
-            onClick={() => { setFilterSeverity(''); setFilterSource(''); setFilterDays(''); setFilterStatus(''); setSearch('') }}
-            className="btn btn-ghost text-ink/40 hover:text-ink whitespace-nowrap"
-          >
-            Limpiar filtros
-          </button>
-        )}
       </div>
 
       {/* Tabla */}
@@ -214,83 +230,81 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
         <table className="data w-full border-collapse">
           <thead>
             <tr>
-              <th onClick={() => toggleSort('severity')} className="cursor-pointer select-none">
-                Severidad <SortIcon field="severity" />
-              </th>
-              <th onClick={() => toggleSort('cvss')} className="cursor-pointer select-none">
-                CVSS <SortIcon field="cvss" />
-              </th>
-              <th>Titulo</th>
-              <th>CVE</th>
-              <th>Fuente</th>
-              <th onClick={() => toggleSort('date')} className="cursor-pointer select-none">
-                Fecha <SortIcon field="date" />
-              </th>
-              <th>Estado</th>
+              <th className="w-16">Sev.</th>
+              <th>Título</th>
+              <th className="w-20">CVSS</th>
+              <th className="w-32">Estado</th>
+              <th className="w-24">Fuente</th>
+              <th className="w-24">Fecha</th>
             </tr>
           </thead>
           <tbody>
-            {filtered.length === 0 ? (
+            {filtered.length === 0 && (
               <tr>
-                <td colSpan={7} className="py-12 text-center text-ink/40">
-                  No se encontraron vulnerabilidades con los filtros aplicados
+                <td colSpan={6} className="text-center py-8 text-ink/40 text-sm">
+                  No hay vulnerabilidades que coincidan con los filtros
                 </td>
               </tr>
-            ) : filtered.map(v => (
+            )}
+            {filtered.map(vuln => (
               <tr
-                key={v.id}
-                onClick={() => setSelected(v)}
+                key={vuln.id}
+                onClick={() => setSelected(vuln)}
                 className="cursor-pointer hover:bg-canvas transition-colors"
               >
-                <td><SeverityBadge severity={v.severity} /></td>
                 <td>
-                  {v.cvss_score != null ? (
-                    <span className={cvssColor(v.cvss_score)}>{v.cvss_score.toFixed(1)}</span>
-                  ) : <span className="text-ink/30">-</span>}
-                </td>
-                <td className="max-w-[300px]">
-                  <div className="truncate text-sm">{v.title}</div>
+                  <SeverityBadge severity={vuln.severity} />
                 </td>
                 <td>
-                  <div className="flex flex-wrap gap-1">
-                    {(v.cve_ids ?? []).slice(0, 2).map(c => (
-                      <span key={c} className="text-[10px] bg-blue-50 text-blue-700 ring-1 ring-blue-200
-                                               rounded px-1.5 py-0.5 font-medium">{c}</span>
-                    ))}
-                    {(v.cve_ids ?? []).length > 2 && (
-                      <span className="text-[10px] text-ink/40">+{(v.cve_ids ?? []).length - 2}</span>
-                    )}
-                  </div>
+                  <div className="font-medium text-sm leading-snug line-clamp-2">{vuln.title}</div>
+                  {(vuln.cve_ids ?? []).length > 0 && (
+                    <div className="text-[10px] text-ink/40 mt-0.5">
+                      {(vuln.cve_ids ?? []).slice(0, 2).join(', ')}
+                      {(vuln.cve_ids ?? []).length > 2 && ` +${(vuln.cve_ids ?? []).length - 2}`}
+                    </div>
+                  )}
                 </td>
                 <td>
-                  <span className="text-[11px] font-semibold"
-                        style={{ color: SOURCE_COLORS[v.source] ?? '#5a5f72' }}>
-                    {v.source}
-                  </span>
+                  {vuln.cvss_score != null ? (
+                    <span
+                      className="font-bold text-sm"
+                      style={{
+                        color:
+                          vuln.cvss_score >= 9
+                            ? '#ef4444'
+                            : vuln.cvss_score >= 7
+                            ? '#f97316'
+                            : '#eab308',
+                      }}
+                    >
+                      {vuln.cvss_score.toFixed(1)}
+                    </span>
+                  ) : (
+                    <span className="text-ink/30 text-sm">—</span>
+                  )}
                 </td>
-                <td className="text-xs text-ink/40 whitespace-nowrap">{formatDate(v.published_at)}</td>
-                <td onClick={e => e.stopPropagation()}>
-                  <StatusBadge status={statusCache[v.id] ?? 'pendiente'} />
+                <td>
+                  <span className="text-xs text-ink/60">{STATUS_LABEL[getStatus(vuln)] ?? getStatus(vuln)}</span>
+                </td>
+                <td className="text-xs text-ink/50 uppercase tracking-wide">{vuln.source ?? '-'}</td>
+                <td className="text-xs text-ink/40 whitespace-nowrap">
+                  {vuln.published_at
+                    ? new Date(vuln.published_at).toLocaleDateString('es-AR', {
+                        day: '2-digit',
+                        month: '2-digit',
+                      })
+                    : '-'}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-
-        <div className="px-4 py-2.5 border-t border-line/[0.07] bg-canvas text-xs text-ink/40 flex items-center justify-between">
-          <span>
-            Mostrando <strong className="text-ink/70">{filtered.length}</strong> de{' '}
-            <strong className="text-ink/70">{vulnerabilities.length}</strong> vulnerabilidades
-          </span>
-          {filtered.length !== vulnerabilities.length && (
-            <span className="text-[#1ac56e] font-medium">
-              {vulnerabilities.length - filtered.length} ocultas por filtros
-            </span>
-          )}
+        <div className="px-4 py-2.5 border-t border-line/[0.07] bg-canvas text-xs text-ink/40">
+          {filtered.length} de {vulnerabilities.length} vulnerabilidades
         </div>
       </div>
 
-      {/* Modal detalle + gestión de estado */}
+      {/* Modal */}
       {selected && (
         <div
           onClick={() => setSelected(null)}
@@ -298,77 +312,187 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="bg-surface rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col shadow-2xl"
+            className="bg-surface rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl"
           >
-            {/* Header */}
-            <div className="bg-[#0d1b4b] px-5 py-4 flex items-start justify-between gap-3">
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-2 flex-wrap">
-                  <SeverityBadge severity={selected.severity} />
-                  {selected.cvss_score != null && (
-                    <span className="text-xs font-bold text-white bg-white/15 px-2 py-0.5 rounded-md">
-                      CVSS {selected.cvss_score.toFixed(1)}
-                    </span>
+            {/* Header modal */}
+            <div className="bg-[#0d1b4b] px-5 py-4">
+              <div className="flex items-start gap-3 justify-between">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-2 flex-wrap">
+                    <SeverityBadge severity={selected.severity} />
+                    {selected.cvss_score != null && (
+                      <span className="text-white/60 text-xs font-mono">
+                        CVSS {selected.cvss_score.toFixed(1)}
+                      </span>
+                    )}
+                    {selected.source && (
+                      <span className="text-white/40 text-xs uppercase tracking-wide">
+                        {selected.source}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-white font-semibold text-base leading-snug">{selected.title}</div>
+                  {selected.published_at && (
+                    <div className="text-white/40 text-xs mt-1">
+                      {new Date(selected.published_at).toLocaleDateString('es-AR', {
+                        day: '2-digit',
+                        month: 'long',
+                        year: 'numeric',
+                      })}
+                    </div>
                   )}
-                  <span className="text-[11px] font-semibold bg-white/10 px-2 py-0.5 rounded-md"
-                        style={{ color: SOURCE_COLORS[selected.source] ?? 'rgba(255,255,255,0.7)' }}>
-                    {selected.source}
-                  </span>
                 </div>
-                <div className="text-white font-semibold text-[15px] leading-snug">{selected.title}</div>
+                <button
+                  onClick={() => setSelected(null)}
+                  className="text-white/50 hover:text-white text-xl shrink-0"
+                >
+                  ×
+                </button>
               </div>
-              <button onClick={() => setSelected(null)} className="text-white/50 hover:text-white text-xl leading-none shrink-0">
-                ×
-              </button>
             </div>
 
-            {/* Body */}
-            <div className="p-5 overflow-y-auto flex-1 space-y-4">
+            <div className="overflow-y-auto flex-1 p-5 space-y-5">
+              {/* Descripción */}
+              {selected.description && (
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">Descripción</div>
+                  <p className="text-sm text-ink/70 leading-relaxed">{selected.description}</p>
+                </div>
+              )}
+
               {/* CVEs */}
               {(selected.cve_ids ?? []).length > 0 && (
                 <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">CVEs identificados</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(selected.cve_ids ?? []).map(c => (
-                      <a key={c} href={`https://nvd.nist.gov/vuln/detail/${c}`}
-                         target="_blank" rel="noreferrer"
-                         className="text-xs bg-blue-50 text-blue-700 ring-1 ring-blue-200
-                                    rounded-md px-2.5 py-1 font-semibold hover:bg-blue-100">
-                        {c} ↗
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">CVEs</div>
+                  <div className="flex flex-wrap gap-2">
+                    {(selected.cve_ids ?? []).map(cve => (
+                      <a
+                        key={cve}
+                        href={`https://nvd.nist.gov/vuln/detail/${cve}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs bg-blue-50 text-blue-700 ring-1 ring-blue-200 rounded px-2 py-1 font-semibold hover:bg-blue-100 transition-colors"
+                        onClick={e => e.stopPropagation()}
+                      >
+                        {cve} ↗
                       </a>
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* Descripcion */}
+              {/* Servidores posiblemente afectados */}
               <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">Descripcion</div>
-                <p className="text-sm leading-relaxed text-ink/80">
-                  {selected.description || 'Sin descripcion disponible.'}
-                </p>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">
+                  Servidores posiblemente afectados
+                  {servers.length === 0 && (
+                    <span className="ml-2 normal-case font-normal text-ink/30">
+                      (sin datos de servidores)
+                    </span>
+                  )}
+                  {servers.length > 0 && affectedServers.length > 0 && (
+                    <span className="ml-2 text-red-500 normal-case font-bold">
+                      {affectedServers.length} detectados
+                    </span>
+                  )}
+                </div>
+
+                {servers.length === 0 ? (
+                  <div className="bg-canvas rounded-lg px-4 py-3 text-sm text-ink/40">
+                    Ejecutá el script PowerShell en tus servidores para ver el cruce aquí.
+                  </div>
+                ) : affectedServers.length === 0 ? (
+                  <div className="bg-green-50 ring-1 ring-green-200 rounded-lg px-4 py-3 text-sm text-green-700 font-medium">
+                    ✓ No se detectaron servidores afectados
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {affectedServers.map(server => (
+                      <div
+                        key={server.id}
+                        className="bg-canvas rounded-lg px-4 py-3 flex items-center gap-3"
+                      >
+                        <div className="w-2 h-2 rounded-full bg-red-400 shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-semibold text-sm">{server.hostname}</div>
+                          <div className="text-xs text-ink/40">
+                            {server.ip && <span className="font-mono mr-2">{server.ip}</span>}
+                            {server.os_name && <span>{server.os_name}</span>}
+                            {server.os_version && <span className="ml-1 text-ink/30">{server.os_version}</span>}
+                          </div>
+                        </div>
+                        <div className="text-[10px] text-ink/30 shrink-0">{timeAgo(server.last_seen)}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              <div className="text-xs text-ink/40">Publicado: {formatDate(selected.published_at)}</div>
-
-              {/* Panel de gestión de estado */}
-              <div className="border-t border-line/[0.07] pt-4">
-                <VulnStatusPanel
-                  vulnId={selected.id}
-                  initialStatus={statusCache[selected.id] ?? 'pendiente'}
-                  onStatusChange={(s) => handleStatusChange(selected.id, s)}
-                />
+              {/* Gestión de estado */}
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">Gestión</div>
+                <div className="bg-canvas rounded-xl p-4 space-y-3">
+                  <div>
+                    <label className="text-xs text-ink/50 mb-1 block">Estado</label>
+                    <select
+                      value={localStatuses[selected.id] ?? selected.vuln_status?.[0]?.status ?? 'open'}
+                      onChange={e =>
+                        setLocalStatuses(prev => ({ ...prev, [selected.id]: e.target.value }))
+                      }
+                      className="input w-full"
+                    >
+                      {STATUS_OPTIONS.map(s => (
+                        <option key={s} value={s}>{STATUS_LABEL[s]}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs text-ink/50 mb-1 block">Asignado a</label>
+                    <input
+                      type="text"
+                      placeholder="Nombre o email"
+                      value={
+                        localAssigned[selected.id] ??
+                        selected.vuln_status?.[0]?.assigned_to ??
+                        ''
+                      }
+                      onChange={e =>
+                        setLocalAssigned(prev => ({ ...prev, [selected.id]: e.target.value }))
+                      }
+                      className="input w-full"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-ink/50 mb-1 block">Notas</label>
+                    <textarea
+                      rows={3}
+                      placeholder="Observaciones, plan de remediación..."
+                      value={
+                        localNotes[selected.id] ??
+                        selected.vuln_status?.[0]?.notes ??
+                        ''
+                      }
+                      onChange={e =>
+                        setLocalNotes(prev => ({ ...prev, [selected.id]: e.target.value }))
+                      }
+                      className="input w-full resize-none"
+                    />
+                  </div>
+                  <button
+                    onClick={() => saveStatus(selected)}
+                    disabled={savingStatus}
+                    className="btn btn-primary w-full"
+                  >
+                    {savingStatus ? 'Guardando...' : 'Guardar cambios'}
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Footer */}
-            <div className="px-5 py-3 border-t border-line/[0.07] flex justify-end gap-2">
-              <button onClick={() => setSelected(null)} className="btn btn-ghost">Cerrar</button>
-              {selected.link && (
-                <a href={selected.link} target="_blank" rel="noreferrer" className="btn btn-primary">
-                  Ver fuente →
-                </a>
-              )}
+            <div className="px-5 py-3 border-t border-line/[0.07] flex justify-end">
+              <button onClick={() => setSelected(null)} className="btn btn-ghost">
+                Cerrar
+              </button>
             </div>
           </div>
         </div>
