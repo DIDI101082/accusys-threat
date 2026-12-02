@@ -9,10 +9,10 @@ interface Vuln {
   source: string
   severity: string
   cvss_score: number | null
-  cve_ids: string[]
+  cve_ids: string[] | null   // ← fix: puede ser null desde Supabase
   published_at: string | null
-  link: string
-  description: string
+  link: string | null
+  description: string | null
 }
 
 const SOURCE_COLORS: Record<string, string> = {
@@ -73,10 +73,10 @@ function exportCSV(vulns: Vuln[]) {
     v.severity,
     v.cvss_score?.toFixed(1) ?? '',
     `"${v.title.replace(/"/g, '""')}"`,
-    v.cve_ids.join(' | '),
+    (v.cve_ids ?? []).join(' | '),
     v.source,
     formatDate(v.published_at),
-    v.link,
+    v.link ?? '',
   ])
   const csv = [header, ...rows].map(r => r.join(',')).join('\n')
   const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' })
@@ -97,7 +97,6 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
   const [search, setSearch]                 = useState('')
   const [sortField, setSortField]           = useState<'severity' | 'cvss' | 'date'>('date')
   const [sortAsc, setSortAsc]               = useState(false)
-  // cache de estados por vuln_id
   const [statusCache, setStatusCache]       = useState<Record<number, string>>({})
 
   const sources = useMemo(
@@ -124,7 +123,7 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
           if (
             !v.title.toLowerCase().includes(q) &&
             !v.description?.toLowerCase().includes(q) &&
-            !v.cve_ids.some(c => c.toLowerCase().includes(q))
+            !(v.cve_ids ?? []).some(c => c.toLowerCase().includes(q))
           ) return false
         }
         return true
@@ -254,12 +253,12 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
                 </td>
                 <td>
                   <div className="flex flex-wrap gap-1">
-                    {v.cve_ids.slice(0, 2).map(c => (
+                    {(v.cve_ids ?? []).slice(0, 2).map(c => (
                       <span key={c} className="text-[10px] bg-blue-50 text-blue-700 ring-1 ring-blue-200
                                                rounded px-1.5 py-0.5 font-medium">{c}</span>
                     ))}
-                    {v.cve_ids.length > 2 && (
-                      <span className="text-[10px] text-ink/40">+{v.cve_ids.length - 2}</span>
+                    {(v.cve_ids ?? []).length > 2 && (
+                      <span className="text-[10px] text-ink/40">+{(v.cve_ids ?? []).length - 2}</span>
                     )}
                   </div>
                 </td>
@@ -326,11 +325,11 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
             {/* Body */}
             <div className="p-5 overflow-y-auto flex-1 space-y-4">
               {/* CVEs */}
-              {selected.cve_ids.length > 0 && (
+              {(selected.cve_ids ?? []).length > 0 && (
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">CVEs identificados</div>
                   <div className="flex flex-wrap gap-1.5">
-                    {selected.cve_ids.map(c => (
+                    {(selected.cve_ids ?? []).map(c => (
                       <a key={c} href={`https://nvd.nist.gov/vuln/detail/${c}`}
                          target="_blank" rel="noreferrer"
                          className="text-xs bg-blue-50 text-blue-700 ring-1 ring-blue-200
@@ -365,9 +364,11 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
             {/* Footer */}
             <div className="px-5 py-3 border-t border-line/[0.07] flex justify-end gap-2">
               <button onClick={() => setSelected(null)} className="btn btn-ghost">Cerrar</button>
-              <a href={selected.link} target="_blank" rel="noreferrer" className="btn btn-primary">
-                Ver fuente →
-              </a>
+              {selected.link && (
+                <a href={selected.link} target="_blank" rel="noreferrer" className="btn btn-primary">
+                  Ver fuente →
+                </a>
+              )}
             </div>
           </div>
         </div>
