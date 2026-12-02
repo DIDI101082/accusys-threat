@@ -6,34 +6,22 @@ interface StatCardsProps {
   newToday: number
 }
 
-export default function StatCards({ total, critical, high, medium, newToday }: StatCardsProps) {
-  const cards = [
-    { label: 'Total', value: total, color: 'var(--navy)', bg: '#f0f2f8' },
-    { label: 'Críticas', value: critical, color: 'var(--critical)', bg: '#fff5f5' },
-    { label: 'Altas', value: high, color: 'var(--high)', bg: '#fffaf0' },
-    { label: 'Medias', value: medium, color: 'var(--medium)', bg: '#fffff0' },
-    { label: 'Hoy', value: newToday, color: 'var(--green-dark)', bg: '#f0fff4' },
-  ]
+const cards = (p: StatCardsProps) => [
+  { label: 'Total',    value: p.total,    color: 'text-[#0d1b4b]',   bg: 'bg-[#0d1b4b]/5',  ring: 'ring-[#0d1b4b]/10' },
+  { label: 'Críticas', value: p.critical, color: 'text-red-600',      bg: 'bg-red-50',         ring: 'ring-red-200' },
+  { label: 'Altas',   value: p.high,     color: 'text-orange-600',   bg: 'bg-orange-50',      ring: 'ring-orange-200' },
+  { label: 'Medias',  value: p.medium,   color: 'text-yellow-600',   bg: 'bg-yellow-50',      ring: 'ring-yellow-200' },
+  { label: 'Hoy',     value: p.newToday, color: 'text-[#1ac56e]',    bg: 'bg-green-50',       ring: 'ring-green-200' },
+]
 
+export default function StatCards(props: StatCardsProps) {
   return (
-    <div style={{
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-      gap: 12,
-      marginBottom: 24,
-    }}>
-      {cards.map(card => (
-        <div key={card.label} style={{
-          background: card.bg,
-          borderRadius: 12,
-          padding: '16px 20px',
-          border: `1px solid ${card.color}22`,
-        }}>
-          <div style={{ fontSize: 11, color: 'var(--gray-600)', fontWeight: 500, marginBottom: 4 }}>
-            {card.label}
-          </div>
-          <div style={{ fontSize: 28, fontWeight: 800, color: card.color, lineHeight: 1 }}>
-            {card.value.toLocaleString()}
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+      {cards(props).map(c => (
+        <div key={c.label} className={`card ${c.bg} ring-1 ${c.ring} px-5 py-4`}>
+          <div className="text-[11px] font-medium text-ink/50 mb-1">{c.label}</div>
+          <div className={`text-3xl font-display font-extrabold ${c.color} leading-none`}>
+            {c.value.toLocaleString()}
           </div>
         </div>
       ))}

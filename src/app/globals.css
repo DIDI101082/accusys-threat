@@ -1,110 +1,83 @@
-*, *::before, *::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
+/* ───── Tokens de color ───── */
 :root {
-  --navy: #0d1b4b;
-  --navy-light: #1a2d6b;
-  --green: #1ac56e;
-  --green-dark: #15a85d;
-  --white: #ffffff;
-  --gray-50: #f8f9fa;
-  --gray-100: #f0f1f5;
-  --gray-200: #e2e4ed;
-  --gray-400: #9095a8;
-  --gray-600: #5a5f72;
-  --gray-800: #2d3045;
+  color-scheme: light;
+  --c-canvas:  245 247 251;
+  --c-surface: 255 255 255;
+  --c-ink:      15  17  21;
+  --c-line:      0   0   0;
 
-  --critical: #e53e3e;
-  --high: #dd6b20;
-  --medium: #d69e2e;
-  --low: #38a169;
-  --info: #3182ce;
+  /* Accusys brand */
+  --c-brand:    13  27  75;   /* navy #0d1b4b */
+  --c-accent:   26 197 110;   /* green #1ac56e */
 
-  --sidebar-width: 220px;
+  /* Severidad */
+  --c-crit:    229  62  62;
+  --c-high:    221 107  32;
+  --c-med:     214 158  46;
+  --c-low:      56 161 105;
+  --c-info:     49 130 206;
 }
 
-html, body {
-  height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  font-size: 14px;
-  color: var(--gray-800);
-  background: var(--gray-100);
+html.dark {
+  color-scheme: dark;
+  --c-canvas:   13  16  21;
+  --c-surface:  22  27  34;
+  --c-ink:     226 230 237;
+  --c-line:    255 255 255;
+  --c-brand:   126 161 248;
+  --c-accent:   74 222 128;
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
+body {
+  @apply bg-canvas text-ink;
 }
 
-button {
-  cursor: pointer;
-  border: none;
-  background: none;
-  font: inherit;
+/* ───── Componentes base ───── */
+@layer components {
+  .card {
+    @apply bg-surface border border-line/[0.07] rounded-xl shadow-sm;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold transition-colors;
+  }
+  .btn-primary {
+    @apply btn bg-[#0d1b4b] text-white hover:bg-[#1a2d6b];
+  }
+  .btn-accent {
+    @apply btn bg-[#1ac56e] text-[#0d1b4b] hover:bg-[#15a85d];
+  }
+  .btn-ghost {
+    @apply btn bg-surface text-ink border border-line/10 hover:bg-line/[0.04];
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-line/10 bg-surface px-3 py-2 text-sm
+           outline-none focus:ring-2 focus:ring-[#0d1b4b]/30 focus:border-[#0d1b4b]/50;
+  }
+
+  /* Tabla de datos */
+  table.data th {
+    @apply text-left text-[11px] font-semibold uppercase tracking-wide
+           text-ink/50 px-4 py-3 border-b border-line/[0.07];
+  }
+  table.data td {
+    @apply px-4 py-3 text-sm border-b border-line/[0.04];
+  }
+
+  /* Badges de severidad */
+  .badge {
+    @apply inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide;
+  }
+  .badge-critical { @apply bg-red-50    text-red-700    ring-1 ring-red-200; }
+  .badge-high     { @apply bg-orange-50 text-orange-700 ring-1 ring-orange-200; }
+  .badge-medium   { @apply bg-yellow-50 text-yellow-700 ring-1 ring-yellow-200; }
+  .badge-low      { @apply bg-green-50  text-green-700  ring-1 ring-green-200; }
+  .badge-info     { @apply bg-blue-50   text-blue-700   ring-1 ring-blue-200; }
 }
 
-input, select {
-  font: inherit;
-}
-
-/* Scrollbar */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: var(--gray-100); }
-::-webkit-scrollbar-thumb { background: var(--gray-200); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--gray-400); }
-
-/* Severity badges */
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.badge-critical { background: #fff5f5; color: var(--critical); border: 1px solid #fed7d7; }
-.badge-high     { background: #fffaf0; color: var(--high);     border: 1px solid #fbd38d; }
-.badge-medium   { background: #fffff0; color: var(--medium);   border: 1px solid #fefcbf; }
-.badge-low      { background: #f0fff4; color: var(--low);      border: 1px solid #c6f6d5; }
-.badge-info     { background: #ebf8ff; color: var(--info);     border: 1px solid #bee3f8; }
-
-/* Layout */
-.app-layout {
-  display: flex;
-  height: 100vh;
-  overflow: hidden;
-}
-
-.main-content {
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-}
-
-.page-header {
-  background: var(--white);
-  border-bottom: 1px solid var(--gray-200);
-  padding: 16px 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.page-header h1 {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--navy);
-}
-
-.page-body {
-  padding: 24px;
-  flex: 1;
-}
+/* ───── Colores Tailwind custom ───── */

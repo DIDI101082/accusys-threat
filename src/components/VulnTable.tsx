@@ -14,35 +14,37 @@ interface Vuln {
   description: string
 }
 
-interface VulnTableProps {
-  vulnerabilities: Vuln[]
-}
-
 const SOURCE_COLORS: Record<string, string> = {
   Ubuntu:    '#E95420',
   RedHat:    '#CC0000',
-  ZDI:       '#FF6600',
-  'CERT-EU': '#003399',
-  AWS:       '#FF9900',
+  'NVD/NIST':'#1976D2',
+  Microsoft: '#00BCF2',
   Fortinet:  '#EE3124',
-  CVEFeed:   '#6B46C1',
-  NVD:       '#1976D2',
+  AWS:       '#FF9900',
   ESET:      '#1DACD6',
-  MSRC:      '#00BCF2',
+  'CERT-EU': '#003399',
+  ZDI:       '#FF6600',
+  CVEFeed:   '#6B46C1',
 }
 
 function SeverityBadge({ severity }: { severity: string }) {
-  const cls = `badge badge-${severity.toLowerCase()}`
-  return <span className={cls}>{severity}</span>
+  return <span className={`badge badge-${severity.toLowerCase()}`}>{severity}</span>
 }
 
 function formatDate(iso: string | null) {
   if (!iso) return '—'
-  const d = new Date(iso)
-  return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+  return new Date(iso).toLocaleDateString('es-AR', {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+  })
 }
 
-export default function VulnTable({ vulnerabilities }: VulnTableProps) {
+function cvssColor(score: number) {
+  if (score >= 9) return 'text-red-600 font-bold'
+  if (score >= 7) return 'text-orange-600 font-bold'
+  return 'text-yellow-600 font-semibold'
+}
+
+export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[] }) {
   const [selected, setSelected] = useState<Vuln | null>(null)
   const [filterSeverity, setFilterSeverity] = useState('')
   const [filterSource, setFilterSource] = useState('')
@@ -51,8 +53,11 @@ export default function VulnTable({ vulnerabilities }: VulnTableProps) {
   const filtered = vulnerabilities.filter(v => {
     if (filterSeverity && v.severity !== filterSeverity) return false
     if (filterSource && v.source !== filterSource) return false
-    if (search && !v.title.toLowerCase().includes(search.toLowerCase()) &&
-        !v.cve_ids.some(c => c.toLowerCase().includes(search.toLowerCase()))) return false
+    if (search) {
+      const q = search.toLowerCase()
+      if (!v.title.toLowerCase().includes(q) &&
+          !v.cve_ids.some(c => c.toLowerCase().includes(q))) return false
+    }
     return true
   })
 
@@ -61,135 +66,84 @@ export default function VulnTable({ vulnerabilities }: VulnTableProps) {
   return (
     <>
       {/* Filtros */}
-      <div style={{
-        display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap',
-      }}>
+      <div className="flex gap-2 mb-4 flex-wrap">
         <input
           type="text"
-          placeholder="Buscar por título o CVE..."
+          placeholder="Buscar por título o CVE…"
           value={search}
           onChange={e => setSearch(e.target.value)}
-          style={{
-            flex: 1, minWidth: 200,
-            border: '1px solid var(--gray-200)', borderRadius: 8,
-            padding: '7px 12px', fontSize: 13,
-            outline: 'none', background: 'var(--white)',
-          }}
+          className="input flex-1 min-w-[180px]"
         />
-        <select
-          value={filterSeverity}
-          onChange={e => setFilterSeverity(e.target.value)}
-          style={{
-            border: '1px solid var(--gray-200)', borderRadius: 8,
-            padding: '7px 12px', fontSize: 13,
-            outline: 'none', background: 'var(--white)', color: 'var(--gray-800)',
-          }}
-        >
+        <select value={filterSeverity} onChange={e => setFilterSeverity(e.target.value)} className="input w-auto">
           <option value="">Todas las severidades</option>
-          <option value="Critical">Critical</option>
-          <option value="High">High</option>
-          <option value="Medium">Medium</option>
-          <option value="Low">Low</option>
-          <option value="Info">Info</option>
+          {['Critical','High','Medium','Low','Info'].map(s =>
+            <option key={s} value={s}>{s}</option>
+          )}
         </select>
-        <select
-          value={filterSource}
-          onChange={e => setFilterSource(e.target.value)}
-          style={{
-            border: '1px solid var(--gray-200)', borderRadius: 8,
-            padding: '7px 12px', fontSize: 13,
-            outline: 'none', background: 'var(--white)', color: 'var(--gray-800)',
-          }}
-        >
+        <select value={filterSource} onChange={e => setFilterSource(e.target.value)} className="input w-auto">
           <option value="">Todas las fuentes</option>
           {sources.map(s => <option key={s} value={s}>{s}</option>)}
         </select>
       </div>
 
       {/* Tabla */}
-      <div style={{
-        background: 'var(--white)', borderRadius: 12,
-        border: '1px solid var(--gray-200)', overflow: 'hidden',
-      }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+      <div className="card overflow-hidden">
+        <table className="data w-full border-collapse">
           <thead>
-            <tr style={{ background: 'var(--gray-50)', borderBottom: '1px solid var(--gray-200)' }}>
-              {['Severidad', 'CVSS', 'Título', 'CVE', 'Fuente', 'Fecha'].map(h => (
-                <th key={h} style={{
-                  padding: '10px 14px', textAlign: 'left',
-                  fontSize: 11, fontWeight: 600, color: 'var(--gray-600)',
-                  textTransform: 'uppercase', letterSpacing: 0.5,
-                  whiteSpace: 'nowrap',
-                }}>{h}</th>
-              ))}
+            <tr>
+              {['Severidad','CVSS','Título','CVE','Fuente','Fecha'].map(h =>
+                <th key={h}>{h}</th>
+              )}
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={6} style={{ padding: 40, textAlign: 'center', color: 'var(--gray-400)' }}>
+                <td colSpan={6} className="py-12 text-center text-ink/40">
                   No se encontraron vulnerabilidades
                 </td>
               </tr>
-            ) : filtered.map((v, i) => (
+            ) : filtered.map(v => (
               <tr
                 key={v.id}
                 onClick={() => setSelected(v)}
-                style={{
-                  borderBottom: i < filtered.length - 1 ? '1px solid var(--gray-100)' : 'none',
-                  cursor: 'pointer',
-                  transition: 'background 0.1s',
-                }}
-                onMouseEnter={e => (e.currentTarget.style.background = 'var(--gray-50)')}
-                onMouseLeave={e => (e.currentTarget.style.background = '')}
+                className="cursor-pointer hover:bg-canvas transition-colors"
               >
-                <td style={{ padding: '10px 14px' }}>
-                  <SeverityBadge severity={v.severity} />
+                <td><SeverityBadge severity={v.severity} /></td>
+                <td>
+                  {v.cvss_score != null ? (
+                    <span className={cvssColor(v.cvss_score)}>
+                      {v.cvss_score.toFixed(1)}
+                    </span>
+                  ) : <span className="text-ink/30">—</span>}
                 </td>
-                <td style={{ padding: '10px 14px', fontWeight: 700,
-                  color: v.cvss_score
-                    ? (v.cvss_score >= 9 ? 'var(--critical)' : v.cvss_score >= 7 ? 'var(--high)' : 'var(--medium)')
-                    : 'var(--gray-400)',
-                }}>
-                  {v.cvss_score?.toFixed(1) ?? '—'}
+                <td className="max-w-[320px]">
+                  <div className="truncate text-sm">{v.title}</div>
                 </td>
-                <td style={{ padding: '10px 14px', maxWidth: 350 }}>
-                  <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>
-                    {v.title}
+                <td>
+                  <div className="flex flex-wrap gap-1">
+                    {v.cve_ids.slice(0, 2).map(c => (
+                      <span key={c} className="text-[10px] bg-blue-50 text-blue-700 ring-1 ring-blue-200
+                                               rounded px-1.5 py-0.5 font-medium">{c}</span>
+                    ))}
+                    {v.cve_ids.length > 2 && (
+                      <span className="text-[10px] text-ink/40">+{v.cve_ids.length - 2}</span>
+                    )}
                   </div>
                 </td>
-                <td style={{ padding: '10px 14px' }}>
-                  {v.cve_ids.slice(0, 2).map(c => (
-                    <span key={c} style={{
-                      fontSize: 10, background: '#ebf8ff', color: '#2b6cb0',
-                      border: '1px solid #bee3f8', borderRadius: 4,
-                      padding: '1px 5px', marginRight: 3,
-                    }}>{c}</span>
-                  ))}
-                  {v.cve_ids.length > 2 && (
-                    <span style={{ fontSize: 10, color: 'var(--gray-400)' }}>+{v.cve_ids.length - 2}</span>
-                  )}
-                </td>
-                <td style={{ padding: '10px 14px' }}>
-                  <span style={{
-                    fontSize: 11, fontWeight: 600,
-                    color: SOURCE_COLORS[v.source] ?? 'var(--gray-600)',
-                  }}>
+                <td>
+                  <span className="text-[11px] font-semibold"
+                        style={{ color: SOURCE_COLORS[v.source] ?? '#5a5f72' }}>
                     {v.source}
                   </span>
                 </td>
-                <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--gray-400)', whiteSpace: 'nowrap' }}>
-                  {formatDate(v.published_at)}
-                </td>
+                <td className="text-xs text-ink/40 whitespace-nowrap">{formatDate(v.published_at)}</td>
               </tr>
             ))}
           </tbody>
         </table>
 
-        <div style={{
-          padding: '10px 14px', borderTop: '1px solid var(--gray-100)',
-          fontSize: 12, color: 'var(--gray-400)', background: 'var(--gray-50)',
-        }}>
+        <div className="px-4 py-2.5 border-t border-line/[0.07] bg-canvas text-xs text-ink/40">
           Mostrando {filtered.length} de {vulnerabilities.length} vulnerabilidades
         </div>
       </div>
@@ -198,115 +152,76 @@ export default function VulnTable({ vulnerabilities }: VulnTableProps) {
       {selected && (
         <div
           onClick={() => setSelected(null)}
-          style={{
-            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            zIndex: 1000, padding: 20,
-          }}
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
         >
           <div
             onClick={e => e.stopPropagation()}
-            style={{
-              background: 'var(--white)', borderRadius: 16,
-              width: '100%', maxWidth: 640, maxHeight: '80vh',
-              overflow: 'hidden', display: 'flex', flexDirection: 'column',
-            }}
+            className="bg-surface rounded-2xl w-full max-w-xl max-h-[80vh] overflow-hidden flex flex-col shadow-2xl"
           >
             {/* Modal header */}
-            <div style={{
-              background: 'var(--navy)', padding: '16px 20px',
-              display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12,
-            }}>
+            <div className="bg-[#0d1b4b] px-5 py-4 flex items-start justify-between gap-3">
               <div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                <div className="flex items-center gap-2 mb-2 flex-wrap">
                   <SeverityBadge severity={selected.severity} />
                   {selected.cvss_score != null && (
-                    <span style={{
-                      background: 'rgba(255,255,255,0.15)', color: 'white',
-                      fontSize: 12, fontWeight: 700, padding: '1px 8px', borderRadius: 6,
-                    }}>
+                    <span className="text-xs font-bold text-white bg-white/15 px-2 py-0.5 rounded-md">
                       CVSS {selected.cvss_score.toFixed(1)}
                     </span>
                   )}
-                  <span style={{
-                    fontSize: 11, fontWeight: 600,
-                    color: SOURCE_COLORS[selected.source] ?? 'rgba(255,255,255,0.7)',
-                    background: 'rgba(255,255,255,0.1)',
-                    padding: '1px 8px', borderRadius: 6,
-                  }}>
+                  <span className="text-[11px] font-semibold bg-white/10 px-2 py-0.5 rounded-md"
+                        style={{ color: SOURCE_COLORS[selected.source] ?? 'rgba(255,255,255,0.7)' }}>
                     {selected.source}
                   </span>
                 </div>
-                <div style={{ color: 'white', fontWeight: 600, fontSize: 15, lineHeight: 1.3 }}>
-                  {selected.title}
-                </div>
+                <div className="text-white font-semibold text-[15px] leading-snug">{selected.title}</div>
               </div>
               <button
                 onClick={() => setSelected(null)}
-                style={{ color: 'rgba(255,255,255,0.6)', fontSize: 20, lineHeight: 1, flexShrink: 0 }}
+                className="text-white/50 hover:text-white text-xl leading-none shrink-0"
               >×</button>
             </div>
 
             {/* Modal body */}
-            <div style={{ padding: 20, overflowY: 'auto' }}>
+            <div className="p-5 overflow-y-auto flex-1 space-y-4">
               {selected.cve_ids.length > 0 && (
-                <div style={{ marginBottom: 16 }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--gray-600)', marginBottom: 6, textTransform: 'uppercase' }}>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">
                     CVEs identificados
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <div className="flex flex-wrap gap-1.5">
                     {selected.cve_ids.map(c => (
-                      <a
-                        key={c}
-                        href={`https://nvd.nist.gov/vuln/detail/${c}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{
-                          fontSize: 12, background: '#ebf8ff', color: '#2b6cb0',
-                          border: '1px solid #bee3f8', borderRadius: 6,
-                          padding: '3px 10px', fontWeight: 600,
-                        }}
-                      >{c}</a>
+                      <a key={c} href={`https://nvd.nist.gov/vuln/detail/${c}`}
+                         target="_blank" rel="noreferrer"
+                         className="text-xs bg-blue-50 text-blue-700 ring-1 ring-blue-200
+                                    rounded-md px-2.5 py-1 font-semibold hover:bg-blue-100">
+                        {c}
+                      </a>
                     ))}
                   </div>
                 </div>
               )}
 
-              <div style={{ marginBottom: 16 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--gray-600)', marginBottom: 6, textTransform: 'uppercase' }}>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">
                   Descripción
                 </div>
-                <p style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--gray-800)' }}>
+                <p className="text-sm leading-relaxed text-ink/80">
                   {selected.description || 'Sin descripción disponible.'}
                 </p>
               </div>
 
-              <div style={{ display: 'flex', gap: 12, fontSize: 12, color: 'var(--gray-400)' }}>
-                <span>📅 {formatDate(selected.published_at)}</span>
+              <div className="text-xs text-ink/40">
+                📅 {formatDate(selected.published_at)}
               </div>
             </div>
 
             {/* Modal footer */}
-            <div style={{
-              padding: '12px 20px', borderTop: '1px solid var(--gray-100)',
-              display: 'flex', justifyContent: 'flex-end', gap: 10,
-            }}>
-              <button
-                onClick={() => setSelected(null)}
-                style={{
-                  padding: '8px 16px', borderRadius: 8, fontSize: 13,
-                  border: '1px solid var(--gray-200)', color: 'var(--gray-600)',
-                }}
-              >Cerrar</button>
-              <a
-                href={selected.link}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  padding: '8px 16px', borderRadius: 8, fontSize: 13, fontWeight: 600,
-                  background: 'var(--navy)', color: 'white', display: 'inline-block',
-                }}
-              >Ver fuente →</a>
+            <div className="px-5 py-3 border-t border-line/[0.07] flex justify-end gap-2">
+              <button onClick={() => setSelected(null)} className="btn-ghost btn">Cerrar</button>
+              <a href={selected.link} target="_blank" rel="noreferrer"
+                 className="btn btn-primary">
+                Ver fuente →
+              </a>
             </div>
           </div>
         </div>
