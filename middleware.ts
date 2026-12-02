@@ -31,7 +31,7 @@ export async function middleware(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
 
-  const publicPaths = ["/login", "/auth/callback", "/api/feeds", "/api/refresh"];
+  const publicPaths = ["/login", "/auth/callback", "/api/feeds", "/api/refresh", "/api/server-report"];
   const isPublic = publicPaths.some((p) => pathname.startsWith(p));
 
   if (!user && !isPublic) {
