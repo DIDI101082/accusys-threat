@@ -8,53 +8,65 @@ async function getVulnerabilities() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
   )
-  const { data } = await supabase
+
+  const { data, error } = await supabase
     .from('vulnerabilities')
-    .select('id, title, source, severity, cvss_score, cve_ids, published_at, link, description')
+    .select('id, title, source, severity, cvss_score, cve_ids, published_at, link, description, vuln_status(*)')
     .order('published_at', { ascending: false })
     .limit(1000)
+
+  if (error) {
+    console.error('Error:', error)
+    return []
+  }
   return data ?? []
 }
 
 export default async function VulnerabilidadesPage() {
   const vulns = await getVulnerabilities()
 
-  const counts = {
-    critical: vulns.filter(v => v.severity === 'Critical').length,
-    high:     vulns.filter(v => v.severity === 'High').length,
-    medium:   vulns.filter(v => v.severity === 'Medium').length,
-    low:      vulns.filter(v => v.severity === 'Low').length,
-  }
-
-  const severityCards = [
-    { label: 'Críticas', value: counts.critical, color: 'text-red-600',    bg: 'bg-red-50',    ring: 'ring-red-200',    bar: 'bg-red-500' },
-    { label: 'Altas',   value: counts.high,     color: 'text-orange-600', bg: 'bg-orange-50', ring: 'ring-orange-200', bar: 'bg-orange-500' },
-    { label: 'Medias',  value: counts.medium,   color: 'text-yellow-600', bg: 'bg-yellow-50', ring: 'ring-yellow-200', bar: 'bg-yellow-500' },
-    { label: 'Bajas',   value: counts.low,      color: 'text-green-700',  bg: 'bg-green-50',  ring: 'ring-green-200',  bar: 'bg-green-500' },
-  ]
+  const critical = vulns.filter(v => v.severity === 'Critical').length
+  const high = vulns.filter(v => v.severity === 'High').length
+  const medium = vulns.filter(v => v.severity === 'Medium').length
+  const low = vulns.filter(v => v.severity === 'Low').length
 
   return (
     <>
-      {/* Page header */}
-      <div className="bg-surface border-b border-line/[0.07] px-6 py-4">
-        <h1 className="text-lg font-display font-bold text-[#0d1b4b]">Vulnerabilidades</h1>
-        <p className="text-xs text-ink/40 mt-0.5">
-          Listado completo · {vulns.length.toLocaleString()} registros
-        </p>
+      <div className="page-header">
+        <div>
+          <h1>Vulnerabilidades</h1>
+          <div style={{ fontSize: 12, color: 'var(--gray-400)', marginTop: 2 }}>
+            Listado completo · {vulns.length} registros
+          </div>
+        </div>
       </div>
 
-      {/* Page body */}
-      <div className="p-6 flex-1">
+      <div className="page-body">
         {/* Resumen rápido */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-          {severityCards.map(c => (
-            <div key={c.label} className={`card ${c.bg} ring-1 ${c.ring} flex items-center gap-3 px-4 py-3`}>
-              <div className={`w-1.5 h-9 rounded-full shrink-0 ${c.bar}`} />
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, 1fr)',
+          gap: 12,
+          marginBottom: 20,
+        }}>
+          {[
+            { label: 'Críticas', value: critical, color: 'var(--critical)' },
+            { label: 'Altas', value: high, color: 'var(--high)' },
+            { label: 'Medias', value: medium, color: 'var(--medium)' },
+            { label: 'Bajas', value: low, color: 'var(--accent)' },
+          ].map(({ label, value, color }) => (
+            <div key={label} style={{
+              background: 'var(--white)', borderRadius: 10,
+              border: '1px solid var(--gray-200)', padding: '14px 16px',
+              display: 'flex', alignItems: 'center', gap: 12,
+            }}>
+              <div style={{
+                width: 10, height: 36, borderRadius: 4,
+                background: color, flexShrink: 0,
+              }} />
               <div>
-                <div className={`text-2xl font-display font-extrabold ${c.color}`}>
-                  {c.value}
-                </div>
-                <div className="text-[11px] text-ink/40 font-medium">{c.label}</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color }}>{value}</div>
+                <div style={{ fontSize: 11, color: 'var(--gray-400)', fontWeight: 500 }}>{label}</div>
               </div>
             </div>
           ))}
