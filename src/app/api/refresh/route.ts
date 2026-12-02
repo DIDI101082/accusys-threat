@@ -1,12 +1,10 @@
 /**
  * /api/refresh — Actualiza vulnerabilidades desde RSS
- * + detecta nuevas críticas y envía alerta a Teams.
+ * + detecta nuevas críticas y envía alerta a Teams
+ * + enriquece automáticamente con NVD las que tienen CVE sin CVSS (Fase 5)
  *
- * Llama al endpoint original de refresh que ya tiene la lógica RSS+Supabase,
- * pero ahora también:
- *   1. Consulta qué CVE IDs ya existían antes del refresh
- *   2. Después del refresh, detecta cuáles son nuevas y críticas
- *   3. Envía alerta a Teams con las nuevas críticas
+ * Se ejecuta automáticamente cada 6hs via cron de Vercel (vercel.json)
+ * También acepta POST manual desde el botón "Actualizar ahora" del dashboard.
  */
 
 import { NextResponse } from 'next/server'
@@ -26,6 +24,10 @@ const FEEDS = [
   { name: 'CVE Details',      url: 'https://www.cvedetails.com/vulnerability-feed.php?vendor_id=0&product_id=0&version_id=0&hasexp=0&opdos=0&opec=0&opov=0&opcsrf=0&opgpriv=0&opsqli=0&opxss=0&opdirt=0&opmemc=0&ophttprs=0&opbyp=0&opfileinc=0&opginf=0&cvssscoremin=0&cvssscoremax=0&year=0&month=0&cweid=0&order=1&trc=0&sha=4f4e3e3a9fba&rss=1' },
   { name: 'Rapid7',           url: 'https://blog.rapid7.com/rss/' },
 ]
+
+const NVD_API = 'https://services.nvd.nist.gov/rest/json/cves/2.0'
+// Rate limit NVD: 5 req/30s sin API key, 50 req/30s con API key
+const NVD_DELAY_MS = process.env.NVD_API_KEY ? 700 : 6500
 
 function detectSeverity(title: string, description: string, cvss?: number): string {
   if (cvss !== undefined) {
@@ -67,17 +69,17 @@ async function parseRSSFeed(feedName: string, url: string): Promise<VulnAlertPay
     const list = Array.isArray(items) ? items : [items]
 
     return list.slice(0, 20).map((item: Record<string, unknown>) => {
-      const title   = String(item.title ?? '').trim()
-      const link    = String(item.link ?? item['@_href'] ?? item.url ?? '').trim()
-      const desc    = String(item.description ?? item.summary ?? item.content ?? '').replace(/<[^>]+>/g, '').trim()
-      const pubDate = item.pubDate ?? item.published ?? item.updated ?? null
+      const title    = String(item.title ?? '').trim()
+      const link     = String(item.link ?? item['@_href'] ?? item.url ?? '').trim()
+      const desc     = String(item.description ?? item.summary ?? item.content ?? '').replace(/<[^>]+>/g, '').trim()
+      const pubDate  = item.pubDate ?? item.published ?? item.updated ?? null
       const fullText = `${title} ${desc}`
-      const cves    = extractCVEs(fullText)
-      const cvss    = parseCVSS(fullText) ?? undefined
+      const cves     = extractCVEs(fullText)
+      const cvss     = parseCVSS(fullText) ?? undefined
       const severity = detectSeverity(title, desc, cvss)
 
       return {
-        id: 0, // placeholder; Supabase asigna el id real
+        id: 0,
         title,
         source: feedName,
         severity,
@@ -94,6 +96,48 @@ async function parseRSSFeed(feedName: string, url: string): Promise<VulnAlertPay
   }
 }
 
+// Enriquece una vuln con NVD — retorna los campos a actualizar o null si no hay datos
+async function enrichWithNVD(cveId: string): Promise<{
+  cvss_score: number
+  severity: string
+  description?: string
+} | null> {
+  try {
+    const headers: Record<string, string> = { 'User-Agent': 'AccusysThreatIntel/1.0' }
+    if (process.env.NVD_API_KEY) headers['apiKey'] = process.env.NVD_API_KEY
+
+    const res = await fetch(`${NVD_API}?cveId=${encodeURIComponent(cveId)}`, {
+      headers,
+      signal: AbortSignal.timeout(10000),
+    })
+    if (!res.ok) return null
+
+    const data = await res.json()
+    const vuln = data?.vulnerabilities?.[0]?.cve
+    if (!vuln) return null
+
+    const metrics = vuln.metrics
+    const metric =
+      metrics?.cvssMetricV31?.[0] ??
+      metrics?.cvssMetricV30?.[0] ??
+      metrics?.cvssMetricV2?.[0]
+
+    const baseScore: number | undefined = metric?.cvssData?.baseScore
+    const baseSeverity: string | undefined = metric?.cvssData?.baseSeverity
+    if (!baseScore) return null
+
+    const severity = baseSeverity
+      ? baseSeverity.charAt(0).toUpperCase() + baseSeverity.slice(1).toLowerCase()
+      : detectSeverity('', '', baseScore)
+
+    const descEn = vuln.descriptions?.find((d: { lang: string }) => d.lang === 'en')?.value
+
+    return { cvss_score: baseScore, severity, description: descEn }
+  } catch {
+    return null
+  }
+}
+
 export async function POST() {
   const supabase = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -101,17 +145,17 @@ export async function POST() {
   )
 
   try {
-    // 1. Obtener IDs de vulns existentes antes del refresh (para detectar nuevas)
+    // 1. Obtener vulns existentes para detectar duplicados
     const { data: existing } = await supabase
       .from('vulnerabilities')
       .select('id, title, link')
       .order('id', { ascending: false })
       .limit(1000)
 
-    const existingLinks = new Set((existing ?? []).map(v => v.link).filter(Boolean))
+    const existingLinks  = new Set((existing ?? []).map(v => v.link).filter(Boolean))
     const existingTitles = new Set((existing ?? []).map(v => v.title))
 
-    // 2. Parsear todos los feeds RSS en paralelo
+    // 2. Parsear feeds RSS en paralelo
     const rssFeeds = FEEDS.filter(f => f.type !== 'json')
     const results = await Promise.allSettled(
       rssFeeds.map(feed => parseRSSFeed(feed.name, feed.url))
@@ -119,19 +163,17 @@ export async function POST() {
 
     const allVulns: Omit<VulnAlertPayload, 'id'>[] = []
     for (const result of results) {
-      if (result.status === 'fulfilled') {
-        allVulns.push(...result.value)
-      }
+      if (result.status === 'fulfilled') allVulns.push(...result.value)
     }
 
-    // 3. Filtrar las que ya existen (por link o título)
+    // 3. Filtrar duplicados
     const newVulns = allVulns.filter(v =>
       (!v.link || !existingLinks.has(v.link)) &&
       !existingTitles.has(v.title)
     )
 
     if (newVulns.length === 0) {
-      return NextResponse.json({ message: 'Sin novedades', inserted: 0, teams_alert: false })
+      return NextResponse.json({ message: 'Sin novedades', inserted: 0, teams_alert: false, nvd_enriched: 0 })
     }
 
     // 4. Insertar en Supabase
@@ -157,8 +199,10 @@ export async function POST() {
       return NextResponse.json({ error: insertError.message }, { status: 500 })
     }
 
-    // 5. Detectar nuevas críticas/altas y enviar alerta Teams
-    const newCritical = (inserted ?? []).filter(
+    const insertedList = inserted ?? []
+
+    // 5. Alertas Teams para críticas/altas nuevas
+    const newCritical = insertedList.filter(
       v => v.severity === 'Critical' || v.severity === 'High'
     ) as VulnAlertPayload[]
 
@@ -167,11 +211,42 @@ export async function POST() {
       teamsAlert = await sendTeamsAlert(newCritical)
     }
 
+    // 6. NVD auto-enrich: enriquecer las nuevas que tengan CVE pero sin CVSS
+    // Procesamos máx 10 en cada refresh para no superar el timeout de Vercel (10s)
+    const toEnrich = insertedList
+      .filter(v => !v.cvss_score && v.cve_ids?.length)
+      .slice(0, 10)
+
+    let nvdEnriched = 0
+    for (const vuln of toEnrich) {
+      const cveId = (vuln.cve_ids as string[])[0]
+      const enriched = await enrichWithNVD(cveId)
+      if (enriched) {
+        const updateData: Record<string, unknown> = {
+          cvss_score: enriched.cvss_score,
+          severity: enriched.severity,
+        }
+        if (enriched.description && !vuln.description) {
+          updateData.description = enriched.description
+        }
+        const { error } = await supabase
+          .from('vulnerabilities')
+          .update(updateData)
+          .eq('id', vuln.id)
+        if (!error) nvdEnriched++
+      }
+      // Respetar rate limit de NVD
+      await new Promise(r => setTimeout(r, NVD_DELAY_MS))
+    }
+
+    console.log(`[Refresh] ✅ inserted=${insertedList.length} critical=${newCritical.length} teams=${teamsAlert} nvd=${nvdEnriched}`)
+
     return NextResponse.json({
       message: 'Actualización completada',
-      inserted: (inserted ?? []).length,
+      inserted: insertedList.length,
       new_critical: newCritical.length,
       teams_alert: teamsAlert,
+      nvd_enriched: nvdEnriched,
     })
   } catch (err) {
     console.error('[Refresh] Error general:', err)
@@ -179,7 +254,7 @@ export async function POST() {
   }
 }
 
-// También acepta GET para disparar desde cron de Vercel
+// GET para el cron de Vercel
 export async function GET() {
   return POST()
 }
