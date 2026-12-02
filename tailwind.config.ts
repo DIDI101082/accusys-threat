@@ -1,6 +1,5 @@
-import type { Config } from 'tailwindcss'
-
-const config: Config = {
+﻿/** @type {import('tailwindcss').Config} */
+const config = {
   content: ['./src/**/*.{ts,tsx}'],
   darkMode: 'class',
   theme: {
@@ -22,4 +21,4 @@ const config: Config = {
   plugins: [],
 }
 
-export default config
+module.exports = config
