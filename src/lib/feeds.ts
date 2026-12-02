@@ -45,7 +45,7 @@ export const FEEDS = [
 // Extrae CVE IDs de un texto (ej: "CVE-2026-12345")
 export function extractCVEs(text: string): string[] {
   const matches = text.match(/CVE-\d{4}-\d{4,}/gi)
-  return matches ? [...new Set(matches.map(c => c.toUpperCase()))] : []
+  return matches ? Array.from(new Set(matches.map(c => c.toUpperCase()))) : []
 }
 
 // Calcula severidad desde score CVSS

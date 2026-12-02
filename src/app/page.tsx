@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import StatCards from '@/components/StatCards'
 import VulnTable from '@/components/VulnTable'
+import RefreshButton from '@/components/RefreshButton'
 
 // Server Component — se ejecuta en el servidor
 async function getVulnerabilities() {
@@ -62,17 +63,7 @@ export default async function HomePage() {
             {lastUpdated && ` · Actualizado: ${lastUpdated}`}
           </div>
         </div>
-        <form action="/api/feeds" method="POST" style={{ display: 'inline' }}>
-          <button
-            type="submit"
-            style={{
-              background: 'var(--navy)', color: 'white',
-              padding: '8px 16px', borderRadius: 8, fontSize: 13, fontWeight: 600,
-            }}
-          >
-            ↻ Actualizar ahora
-          </button>
-        </form>
+        <RefreshButton />
       </div>
 
       <div className="page-body">
