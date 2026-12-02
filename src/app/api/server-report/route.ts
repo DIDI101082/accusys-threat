@@ -7,56 +7,70 @@ const supabase = createClient(
 )
 
 export async function POST(req: NextRequest) {
+  const apiKey = req.headers.get('x-api-key')
+  if (!apiKey || apiKey !== process.env.SERVER_REPORT_API_KEY) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  let body: Record<string, unknown>
   try {
-    // Verificar API key simple
-    const apiKey = req.headers.get('x-api-key')
-    if (apiKey !== process.env.SERVER_REPORT_API_KEY) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
 
-    const body = await req.json()
-    const { hostname, ip, os_name, os_version, os_build, software, hotfixes } = body
+  const { hostname, ip_address, os_name, os_version, os_build, software, hotfixes } = body as {
+    hostname: string
+    ip_address: string
+    os_name: string
+    os_version: string
+    os_build: string
+    software: { name: string; version: string }[]
+    hotfixes: string[]
+  }
 
-    if (!hostname) {
-      return NextResponse.json({ error: 'hostname requerido' }, { status: 400 })
-    }
+  if (!hostname) {
+    return NextResponse.json({ error: 'hostname is required' }, { status: 400 })
+  }
 
-    // Upsert por hostname
-    const { error } = await supabase
-      .from('servers')
-      .upsert({
+  const { error } = await supabase
+    .from('servers')
+    .upsert(
+      {
         hostname,
-        ip,
+        ip_address,
         os_name,
         os_version,
         os_build,
         software,
         hotfixes,
         last_seen: new Date().toISOString(),
-      }, { onConflict: 'hostname' })
+      },
+      { onConflict: 'hostname' }
+    )
 
-    if (error) {
-      console.error('Error guardando servidor:', error)
-      return NextResponse.json({ error: error.message }, { status: 500 })
-    }
-
-    return NextResponse.json({ ok: true, hostname, last_seen: new Date().toISOString() })
-  } catch (err) {
-    console.error('Error en server-report:', err)
-    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
+  if (error) {
+    console.error('Supabase error:', error)
+    return NextResponse.json({ error: error.message }, { status: 500 })
   }
+
+  return NextResponse.json({ ok: true, hostname })
 }
 
-export async function GET() {
-  try {
-    const { data, error } = await supabase
-      .from('servers')
-      .select('*')
-      .order('last_seen', { ascending: false })
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-    return NextResponse.json({ servers: data })
-  } catch (err) {
-    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
+export async function GET(req: NextRequest) {
+  const apiKey = req.headers.get('x-api-key')
+  if (!apiKey || apiKey !== process.env.SERVER_REPORT_API_KEY) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
+
+  const { data, error } = await supabase
+    .from('servers')
+    .select('*')
+    .order('last_seen', { ascending: false })
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+
+  return NextResponse.json(data)
 }
