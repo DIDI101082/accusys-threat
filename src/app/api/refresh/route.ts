@@ -43,7 +43,7 @@ function detectSeverity(title: string, description: string, cvss?: number): stri
 
 function extractCVEs(text: string): string[] {
   const matches = text.match(/CVE-\d{4}-\d{4,7}/gi)
-  return matches ? [...new Set(matches.map(c => c.toUpperCase()))] : []
+  return matches ? Array.from(new Set(matches.map(c => c.toUpperCase()))) : []
 }
 
 function parseCVSS(text: string): number | null {
