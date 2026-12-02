@@ -2,32 +2,46 @@ import { createClient } from '@supabase/supabase-js'
 import StatCards from '@/components/StatCards'
 import VulnTable from '@/components/VulnTable'
 import RefreshButton from '@/components/RefreshButton'
+import DashboardCharts from '@/components/DashboardCharts'
 
+// Server Component — se ejecuta en el servidor
 async function getVulnerabilities() {
   const supabase = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
   )
-  const { data } = await supabase
+
+  const { data, error } = await supabase
     .from('vulnerabilities')
     .select('id, title, source, severity, cvss_score, cve_ids, published_at, link, description')
     .order('published_at', { ascending: false })
     .limit(500)
+
+  if (error) {
+    console.error('Error al cargar vulnerabilidades:', error)
+    return []
+  }
+
   return data ?? []
 }
 
 function getStats(vulns: Awaited<ReturnType<typeof getVulnerabilities>>) {
-  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
   return {
-    total:    vulns.length,
+    total: vulns.length,
     critical: vulns.filter(v => v.severity === 'Critical').length,
-    high:     vulns.filter(v => v.severity === 'High').length,
-    medium:   vulns.filter(v => v.severity === 'Medium').length,
-    newToday: vulns.filter(v => v.published_at && new Date(v.published_at) >= today).length,
+    high: vulns.filter(v => v.severity === 'High').length,
+    medium: vulns.filter(v => v.severity === 'Medium').length,
+    newToday: vulns.filter(v => {
+      if (!v.published_at) return false
+      return new Date(v.published_at) >= today
+    }).length,
   }
 }
 
-export const revalidate = 3600
+export const revalidate = 3600 // revalidar cada hora
 
 export default async function HomePage() {
   const vulns = await getVulnerabilities()
@@ -36,42 +50,43 @@ export default async function HomePage() {
   const lastUpdated = vulns.length > 0
     ? new Date().toLocaleString('es-AR', {
         day: '2-digit', month: '2-digit', year: 'numeric',
-        hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires',
+        hour: '2-digit', minute: '2-digit',
+        timeZone: 'America/Argentina/Buenos_Aires',
       })
     : null
 
   return (
     <>
-      {/* Page header */}
-      <div className="bg-surface border-b border-line/[0.07] px-6 py-4 flex items-center justify-between">
+      <div className="page-header">
         <div>
-          <h1 className="text-lg font-display font-bold text-[#0d1b4b]">
-            Threat Intelligence Dashboard
-          </h1>
-          <p className="text-xs text-ink/40 mt-0.5">
-            Monitoreo automatizado de {vulns.length > 0 ? '10' : 'â€”'} fuentes RSS de ciberseguridad
-            {lastUpdated && ` Â· Actualizado: ${lastUpdated}`}
-          </p>
+          <h1>Threat Intelligence Dashboard</h1>
+          <div style={{ fontSize: 12, color: 'var(--gray-400)', marginTop: 2 }}>
+            Monitoreo automatizado de {vulns.length > 0 ? '10' : '—'} fuentes RSS de ciberseguridad
+            {lastUpdated && ` · Actualizado: ${lastUpdated}`}
+          </div>
         </div>
         <RefreshButton />
       </div>
 
-      {/* Page body */}
-      <div className="p-6 flex-1">
+      <div className="page-body">
         {vulns.length === 0 ? (
-          <div className="card p-10 text-center">
-            <div className="text-5xl mb-3">ðŸ“¡</div>
-            <div className="font-display font-bold text-base text-[#0d1b4b] mb-2">
-              No hay vulnerabilidades cargadas aÃºn
+          <div style={{
+            background: 'var(--white)', borderRadius: 12, padding: 40,
+            textAlign: 'center', border: '1px solid var(--gray-200)',
+          }}>
+            <div style={{ fontSize: 48, marginBottom: 12 }}>📡</div>
+            <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--navy)', marginBottom: 8 }}>
+              No hay vulnerabilidades cargadas aún
             </div>
-            <p className="text-ink/40 text-sm mb-5 max-w-sm mx-auto">
-              La app se actualiza automÃ¡ticamente cada 6 horas vÃ­a cron job en Vercel.
-              TambiÃ©n podÃ©s hacer clic en "Actualizar ahora" para forzar la carga.
-            </p>
+            <div style={{ color: 'var(--gray-400)', fontSize: 13, marginBottom: 20 }}>
+              La app se actualiza automáticamente cada 6 horas vía cron job en Vercel.
+              <br />También podés hacer clic en "Actualizar ahora" para forzar la carga.
+            </div>
           </div>
         ) : (
           <>
             <StatCards {...stats} />
+            <DashboardCharts vulnerabilities={vulns} />
             <VulnTable vulnerabilities={vulns} />
           </>
         )}
