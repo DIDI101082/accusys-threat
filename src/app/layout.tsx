@@ -7,8 +7,13 @@ const display = Plus_Jakarta_Sans({
   subsets: ['latin'],
   weight: ['600', '700', '800'],
   variable: '--font-display',
+  display: 'swap',
 })
-const body = Inter({ subsets: ['latin'], variable: '--font-body' })
+const body = Inter({
+  subsets: ['latin'],
+  variable: '--font-body',
+  display: 'swap',
+})
 
 export const metadata: Metadata = {
   title: 'Accusys Threat Intelligence',
