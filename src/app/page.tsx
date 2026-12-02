@@ -27,13 +27,14 @@ export default async function Home() {
   const vulnerabilities = vulns ?? []
   const serverList = servers ?? []
 
-  const stats = {
-    total: vulnerabilities.length,
-    critical: vulnerabilities.filter(v => v.severity === 'Critical').length,
-    high: vulnerabilities.filter(v => v.severity === 'High').length,
-    medium: vulnerabilities.filter(v => v.severity === 'Medium').length,
-    low: vulnerabilities.filter(v => v.severity === 'Low').length,
-  }
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  const total    = vulnerabilities.length
+  const critical = vulnerabilities.filter(v => v.severity === 'Critical').length
+  const high     = vulnerabilities.filter(v => v.severity === 'High').length
+  const medium   = vulnerabilities.filter(v => v.severity === 'Medium').length
+  const newToday = vulnerabilities.filter(v => v.published_at && new Date(v.published_at) >= today).length
 
   return (
     <>
@@ -48,7 +49,13 @@ export default async function Home() {
       </div>
 
       <div className="page-body">
-        <StatCards stats={stats} />
+        <StatCards
+          total={total}
+          critical={critical}
+          high={high}
+          medium={medium}
+          newToday={newToday}
+        />
         <DashboardCharts vulnerabilities={vulnerabilities} />
         <VulnTable vulnerabilities={vulnerabilities} servers={serverList} />
       </div>
