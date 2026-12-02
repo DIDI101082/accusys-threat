@@ -136,6 +136,7 @@ export async function POST() {
 
     // 4. Insertar en Supabase
     const toInsert = newVulns.map(v => ({
+      guid: v.link || `${v.source}-${v.title}-${v.published_at}`.slice(0, 255),
       title: v.title,
       source: v.source,
       severity: v.severity,
