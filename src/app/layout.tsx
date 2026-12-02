@@ -1,9 +1,9 @@
 import type { Metadata } from 'next'
-import { Plus_Jakarta_Sans, Inter } from 'next/font/google'
+import { Inter } from 'next/font/google'
 import './globals.css'
 import Sidebar from '@/components/Sidebar'
 
-const display = Plus_Jakarta_Sans({
+const display = Inter({
   subsets: ['latin'],
   weight: ['600', '700', '800'],
   variable: '--font-display',
