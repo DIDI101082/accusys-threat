@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useMemo } from 'react'
+import VulnStatusPanel from './VulnStatusPanel'
 
 interface Vuln {
   id: number
@@ -31,8 +32,25 @@ const SEVERITY_ORDER: Record<string, number> = {
   Critical: 0, High: 1, Medium: 2, Low: 3, Info: 4,
 }
 
+const STATUS_LABEL: Record<string, { label: string; color: string; bg: string }> = {
+  pendiente:  { label: 'Pendiente',  color: '#6b7280', bg: '#f3f4f6' },
+  revisada:   { label: 'Revisada',   color: '#1d4ed8', bg: '#eff6ff' },
+  mitigada:   { label: 'Mitigada',   color: '#15803d', bg: '#f0fdf4' },
+  no_aplica:  { label: 'No aplica',  color: '#92400e', bg: '#fffbeb' },
+}
+
 function SeverityBadge({ severity }: { severity: string }) {
   return <span className={`badge badge-${severity.toLowerCase()}`}>{severity}</span>
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const s = STATUS_LABEL[status] ?? STATUS_LABEL.pendiente
+  return (
+    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+          style={{ color: s.color, background: s.bg }}>
+      {s.label}
+    </span>
+  )
 }
 
 function formatDate(iso: string | null) {
@@ -71,13 +89,16 @@ function exportCSV(vulns: Vuln[]) {
 }
 
 export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[] }) {
-  const [selected, setSelected]         = useState<Vuln | null>(null)
+  const [selected, setSelected]             = useState<Vuln | null>(null)
   const [filterSeverity, setFilterSeverity] = useState('')
-  const [filterSource, setFilterSource]   = useState('')
-  const [filterDays, setFilterDays]       = useState('')
-  const [search, setSearch]               = useState('')
-  const [sortField, setSortField]         = useState<'severity' | 'cvss' | 'date'>('date')
-  const [sortAsc, setSortAsc]             = useState(false)
+  const [filterSource, setFilterSource]     = useState('')
+  const [filterDays, setFilterDays]         = useState('')
+  const [filterStatus, setFilterStatus]     = useState('')
+  const [search, setSearch]                 = useState('')
+  const [sortField, setSortField]           = useState<'severity' | 'cvss' | 'date'>('date')
+  const [sortAsc, setSortAsc]               = useState(false)
+  // cache de estados por vuln_id
+  const [statusCache, setStatusCache]       = useState<Record<number, string>>({})
 
   const sources = useMemo(
     () => Array.from(new Set(vulnerabilities.map(v => v.source))).sort(),
@@ -94,6 +115,10 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
         if (filterSeverity && v.severity !== filterSeverity) return false
         if (filterSource && v.source !== filterSource) return false
         if (cutoff && v.published_at && new Date(v.published_at) < cutoff) return false
+        if (filterStatus) {
+          const st = statusCache[v.id] ?? 'pendiente'
+          if (st !== filterStatus) return false
+        }
         if (search) {
           const q = search.toLowerCase()
           if (
@@ -115,7 +140,7 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
         }
         return sortAsc ? -cmp : cmp
       })
-  }, [vulnerabilities, filterSeverity, filterSource, filterDays, search, sortField, sortAsc])
+  }, [vulnerabilities, filterSeverity, filterSource, filterDays, filterStatus, search, sortField, sortAsc, statusCache])
 
   function toggleSort(field: typeof sortField) {
     if (sortField === field) setSortAsc(a => !a)
@@ -125,6 +150,10 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
   function SortIcon({ field }: { field: typeof sortField }) {
     if (sortField !== field) return <span className="text-ink/20 ml-1">↕</span>
     return <span className="ml-1">{sortAsc ? '↑' : '↓'}</span>
+  }
+
+  function handleStatusChange(vulnId: number, newStatus: string) {
+    setStatusCache(prev => ({ ...prev, [vulnId]: newStatus }))
   }
 
   return (
@@ -154,10 +183,16 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
           <option value="7">Ultima semana</option>
           <option value="30">Ultimo mes</option>
         </select>
+        <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="input w-auto">
+          <option value="">Todos los estados</option>
+          <option value="pendiente">Pendiente</option>
+          <option value="revisada">Revisada</option>
+          <option value="mitigada">Mitigada</option>
+          <option value="no_aplica">No aplica</option>
+        </select>
         <button
           onClick={() => exportCSV(filtered)}
           className="btn btn-ghost flex items-center gap-1.5 whitespace-nowrap"
-          title="Exportar a CSV"
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
@@ -165,9 +200,9 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
           </svg>
           Exportar CSV
         </button>
-        {(filterSeverity || filterSource || filterDays || search) && (
+        {(filterSeverity || filterSource || filterDays || filterStatus || search) && (
           <button
-            onClick={() => { setFilterSeverity(''); setFilterSource(''); setFilterDays(''); setSearch('') }}
+            onClick={() => { setFilterSeverity(''); setFilterSource(''); setFilterDays(''); setFilterStatus(''); setSearch('') }}
             className="btn btn-ghost text-ink/40 hover:text-ink whitespace-nowrap"
           >
             Limpiar filtros
@@ -192,12 +227,13 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
               <th onClick={() => toggleSort('date')} className="cursor-pointer select-none">
                 Fecha <SortIcon field="date" />
               </th>
+              <th>Estado</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-12 text-center text-ink/40">
+                <td colSpan={7} className="py-12 text-center text-ink/40">
                   No se encontraron vulnerabilidades con los filtros aplicados
                 </td>
               </tr>
@@ -210,12 +246,10 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
                 <td><SeverityBadge severity={v.severity} /></td>
                 <td>
                   {v.cvss_score != null ? (
-                    <span className={cvssColor(v.cvss_score)}>
-                      {v.cvss_score.toFixed(1)}
-                    </span>
+                    <span className={cvssColor(v.cvss_score)}>{v.cvss_score.toFixed(1)}</span>
                   ) : <span className="text-ink/30">-</span>}
                 </td>
-                <td className="max-w-[320px]">
+                <td className="max-w-[300px]">
                   <div className="truncate text-sm">{v.title}</div>
                 </td>
                 <td>
@@ -236,6 +270,9 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
                   </span>
                 </td>
                 <td className="text-xs text-ink/40 whitespace-nowrap">{formatDate(v.published_at)}</td>
+                <td onClick={e => e.stopPropagation()}>
+                  <StatusBadge status={statusCache[v.id] ?? 'pendiente'} />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -254,7 +291,7 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
         </div>
       </div>
 
-      {/* Modal detalle */}
+      {/* Modal detalle + gestión de estado */}
       {selected && (
         <div
           onClick={() => setSelected(null)}
@@ -262,9 +299,9 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="bg-surface rounded-2xl w-full max-w-xl max-h-[80vh] overflow-hidden flex flex-col shadow-2xl"
+            className="bg-surface rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col shadow-2xl"
           >
-            {/* Modal header */}
+            {/* Header */}
             <div className="bg-[#0d1b4b] px-5 py-4 flex items-start justify-between gap-3">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-2 flex-wrap">
@@ -281,19 +318,17 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
                 </div>
                 <div className="text-white font-semibold text-[15px] leading-snug">{selected.title}</div>
               </div>
-              <button
-                onClick={() => setSelected(null)}
-                className="text-white/50 hover:text-white text-xl leading-none shrink-0"
-              >x</button>
+              <button onClick={() => setSelected(null)} className="text-white/50 hover:text-white text-xl leading-none shrink-0">
+                ×
+              </button>
             </div>
 
-            {/* Modal body */}
+            {/* Body */}
             <div className="p-5 overflow-y-auto flex-1 space-y-4">
+              {/* CVEs */}
               {selected.cve_ids.length > 0 && (
                 <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">
-                    CVEs identificados
-                  </div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">CVEs identificados</div>
                   <div className="flex flex-wrap gap-1.5">
                     {selected.cve_ids.map(c => (
                       <a key={c} href={`https://nvd.nist.gov/vuln/detail/${c}`}
@@ -307,25 +342,30 @@ export default function VulnTable({ vulnerabilities }: { vulnerabilities: Vuln[]
                 </div>
               )}
 
+              {/* Descripcion */}
               <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">
-                  Descripcion
-                </div>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink/50 mb-2">Descripcion</div>
                 <p className="text-sm leading-relaxed text-ink/80">
                   {selected.description || 'Sin descripcion disponible.'}
                 </p>
               </div>
 
-              <div className="text-xs text-ink/40">
-                Publicado: {formatDate(selected.published_at)}
+              <div className="text-xs text-ink/40">Publicado: {formatDate(selected.published_at)}</div>
+
+              {/* Panel de gestión de estado */}
+              <div className="border-t border-line/[0.07] pt-4">
+                <VulnStatusPanel
+                  vulnId={selected.id}
+                  initialStatus={statusCache[selected.id] ?? 'pendiente'}
+                  onStatusChange={(s) => handleStatusChange(selected.id, s)}
+                />
               </div>
             </div>
 
-            {/* Modal footer */}
+            {/* Footer */}
             <div className="px-5 py-3 border-t border-line/[0.07] flex justify-end gap-2">
               <button onClick={() => setSelected(null)} className="btn btn-ghost">Cerrar</button>
-              <a href={selected.link} target="_blank" rel="noreferrer"
-                 className="btn btn-primary">
+              <a href={selected.link} target="_blank" rel="noreferrer" className="btn btn-primary">
                 Ver fuente →
               </a>
             </div>
