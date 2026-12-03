@@ -4,9 +4,10 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
 const NAV_ITEMS = [
-  { label: 'Dashboard',       href: '/',                icon: '◉' },
+  { label: 'Dashboard',        href: '/',                icon: '◉' },
   { label: 'Vulnerabilidades', href: '/vulnerabilidades', icon: '⚠' },
-  { label: 'Fuentes RSS',     href: '/fuentes-rss',     icon: '📡' },
+  { label: 'Fuentes RSS',      href: '/fuentes-rss',     icon: '📡' },
+  { label: 'Servidores',       href: '/servidores',      icon: '🖥' },
 ]
 
 const SOURCE_COLORS: Record<string, string> = {
@@ -81,9 +82,3 @@ export default function Sidebar() {
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-3 border-t border-white/10 text-[10px] opacity-30 text-center">
-        Accusys Technology © {new Date().getFullYear()}
-      </div>
-    </aside>
-  )
-}
