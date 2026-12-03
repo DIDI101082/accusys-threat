@@ -7,7 +7,7 @@ const NAV_ITEMS = [
   { label: 'Dashboard',        href: '/',                 icon: '◉' },
   { label: 'Vulnerabilidades', href: '/vulnerabilidades', icon: '⚠' },
   { label: 'Fuentes RSS',      href: '/fuentes-rss',      icon: '📡' },
-  { label: 'Servidores',       href: '/servidores',       icon: '🖥' },
+  { label: 'Servidores',       href: '/servidores',       icon: '☰' },
 ]
 
 const SOURCE_COLORS: Record<string, string> = {
